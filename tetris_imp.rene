@@ -4,47 +4,113 @@ Tetromino = I | L | J | O | S | Z | T
 TetrominoSingleCoord = 0..3
 TetrominoCoord = TetrominoSingleCoord * TetrominoSingleCoord
 Bool = True | False
+
+# Each piece in a 4x4 box, as x * y.
 pixel = Tetromino * TetrominoCoord -> Bool
-pixel I * 0 * _ = True
-pixel I * _ * _ = False
-pixel L * (0 | 1 | 2) * 0 = True
-pixel L * 2 * 1 = True
-pixel L * _ * _ = False
-...
+pixel I * _ * 1 = True
+pixel L * (0 | 1 | 2) * 1 = True
+pixel L * 2 * 0 = True
+pixel J * (0 | 1 | 2) * 1 = True
+pixel J * 0 * 0 = True
+pixel O * (1 | 2) * (0 | 1) = True
+pixel S * (1 | 2) * 0 = True
+pixel S * (0 | 1) * 1 = True
+pixel Z * (0 | 1) * 0 = True
+pixel Z * (1 | 2) * 1 = True
+pixel T * (0 | 1 | 2) * 1 = True
+pixel T * 1 * 0 = True
+pixel _ * _ * _ = False
 
 Rotation = R0 | R90 | R180 | R270
 rotate = Rotation -> Rotation
 rotate R0 = R90
 rotate R90 = R180
-...
+rotate R180 = R270
+rotate R270 = R0
 
-rotate_coord = Rotation * TetrominoCoord
+rotate_coord = Rotation * TetrominoCoord -> TetrominoCoord
 rotate_coord R0 * c = c
-rotate_coord R90 * a * b = (sub 4 b) * a
-rotate_coord R180 * c = rotate_coord (rotate_coord R90) * c
+rotate_coord R90 * a * b = (sub 3 b) * a
+rotate_coord R180 * c = rotate_coord R90 * (rotate_coord R90 * c)
+rotate_coord R270 * c = rotate_coord R90 * (rotate_coord R180 * c)
 
 rotated_pixel = Rotation * Tetromino * TetrominoCoord -> Bool
 rotated_pixel r * t * c = pixel t * rotate_coord r c
 
-
-BoardCoord = 0..9 * 0..19
+BoardX = 0..9
+BoardY = 0..19
+BoardCoord = BoardX * BoardY
 Board = Bool ^ BoardCoord
+
+empty_board = BoardCoord (c -> False)
+
+in_box = TetrominoSingleCoord * TetrominoSingleCoord -> Bool
+in_box (0 | 1 | 2 | 3) * (0 | 1 | 2 | 3) = True
+in_box _ * _ = False
+
+# Does the piece at x * y cover board cell cx * cy?
+covers = Tetromino * Rotation * BoardX * BoardY * BoardCoord -> Bool
+covers t * r * x * y * cx * cy = covers_local t * r * (sub cx x) * (sub cy y)
+covers_local t * r * a * b = and (in_box a b) (rotated_pixel r * t * (a * b))
+
+board_pixel = BoardCoord * Board -> Bool
+board_pixel c * b = default True (at b c)
+
+does_collide_pixel = Rotation * Tetromino * BoardCoord * Board * TetrominoCoord -> Bool
+does_collide_pixel r * t * c * b * tc = and (rotated_pixel r * t * tc) (board_pixel (add c tc) * b)
 
 does_collide = Rotation * Tetromino * BoardCoord * Board -> Bool
 does_collide r * t * c * b =
     or * False / TetrominoCoord (tc -> does_collide_pixel r * t * c * b * tc)
 
-# this is how you'd add the squares of 1..10:
-# add * 0 / 1..10 (x -> mul x x)
+place = Board * Tetromino * Rotation * BoardX * BoardY -> Board
+place b * t * r * x * y = BoardCoord (cx * cy -> or (at b (cx * cy)) (covers t * r * x * y * cx * cy))
 
-board_pixel = BoardCoord * Board -> Bool
-board_pixel c * b = at b * c
+# Line clearing: drop everything above a full row by one.
+full = Board * BoardY -> Bool
+full b * y = and * True / BoardX (x -> at b (x * y))
 
-does_collide_pixel = Rotation * Tetromino * BoardCoord * Board * TetrominoCoord -> Bool
-does_collide_pixel r * t * c * b * tc = and (default False (at b (add? c tc))) (rotated_pixel r * t * c)
+clear_row = Board * BoardY -> Board
+clear_row b * r = BoardCoord (x * y -> shifted (less_than r y) * (equal y 0) * b * x * y)
+shifted True * _ * b * x * y = at b (x * y)
+shifted False * True * _ * _ * _ = False
+shifted False * False * b * x * y = at b (x * (sub y 1))
 
-default = A * (A | ?) -> A
-default d * ? = d
-default _ * a = a
+Lines = 0..1000
+clear_from = Board * Lines * BoardY -> Board * Lines
+clear_from b * n * -1 = b * n
+clear_from b * n * y = clear_at (full b y) * b * n * y
+clear_at True * b * n * y = clear_from (clear_row b y) * (add n 1) * y
+clear_at False * b * n * y = clear_from b * n * (sub y 1)
 
-add? = A * B -> ? | A
+# A game is Board * Tetromino * Rotation * x * y * Lines, or Over * Lines.
+Key = Left | Right | Turn | Down | Drop
+fits b * t * r * x * y = not (does_collide r * t * (x * y) * b)
+
+start = Tetromino -> Board * Tetromino * Rotation * BoardX * BoardY * Lines
+start t = spawn empty_board * 0 * t
+
+spawn b * n * t = alive (fits b * t * R0 * 3 * 0) * b * t * n
+alive True * b * t * n = b * t * R0 * 3 * 0 * n
+alive False * _ * _ * n = Over * n
+
+step b * t * r * x * y * n * Left * _ = try (fits b * t * r * (sub x 1) * y) * b * t * r * x * y * n * (sub x 1) * y * r
+step b * t * r * x * y * n * Right * _ = try (fits b * t * r * (add x 1) * y) * b * t * r * x * y * n * (add x 1) * y * r
+step b * t * r * x * y * n * Turn * _ = try (fits b * t * (rotate r) * x * y) * b * t * r * x * y * n * x * y * (rotate r)
+step b * t * r * x * y * n * Down * next = fall (fits b * t * r * x * (add y 1)) * b * t * r * x * y * n * next
+step b * t * r * x * y * n * Drop * next = drop b * t * r * x * y * n * next
+
+try True * b * t * _ * _ * _ * n * x * y * r = b * t * r * x * y * n
+try False * b * t * r * x * y * n * _ * _ * _ = b * t * r * x * y * n
+
+fall True * b * t * r * x * y * n * _ = b * t * r * x * (add y 1) * n
+fall False * b * t * r * x * y * n * next = lock b * t * r * x * y * n * next
+
+drop b * t * r * x * y * n * next = drop_at (fits b * t * r * x * (add y 1)) * b * t * r * x * y * n * next
+drop_at True * b * t * r * x * y * n * next = drop b * t * r * x * (add y 1) * n * next
+drop_at False * b * t * r * x * y * n * next = lock b * t * r * x * y * n * next
+
+lock b * t * r * x * y * n * next = spawn (clear_from (place b * t * r * x * y) * n * 19) * next
+
+# What the screen shows at cx * cy.
+cell b * t * r * x * y * n * cx * cy = or (at b (cx * cy)) (covers t * r * x * y * cx * cy)

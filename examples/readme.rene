@@ -1,0 +1,12 @@
+# The examples from the README.
+Bool = True | False
+BoardCoords = 0..9 * 0..19
+
+total = add * 0 / 1..10
+squares = add * 0 / 1..10 (x -> mul x x)
+left_half = BoardCoords (a * b -> less_than a 5)
+true_cells = add * 0 / left_half (v -> count v)
+
+count = Bool -> 0..1
+count True = 1
+count False = 0
